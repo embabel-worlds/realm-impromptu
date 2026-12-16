@@ -26,7 +26,10 @@ PERSONAL = {"MyMusicalStances", "WhatIHaveHeard", "WorkRecommendations", "TasteB
             "ChamberRecommendations", "WorksYoullProbablyDislike", "RatingsByRater", "MutualFavourites",
             "DividedOpinions"}
 NEEDS_WEB_SEARCH = {"SomethingToHear", "MeetAComposer"}
-sweep(yaml_view_names(), may_be_empty=PERSONAL | NEEDS_WEB_SEARCH)
+# Works a model proposes are kept only where the catalogue knows them, and a recording is the first of
+# a capped search, so the engine rightly marks these partial. They promise a selection, not a list.
+SELECTIONS = {"SomethingToHear", "SomethingToHearFast", "MeetAComposer"}
+sweep(yaml_view_names(), may_be_empty=PERSONAL | NEEDS_WEB_SEARCH, short_by_design=SELECTIONS)
 
 
 def opus(path):

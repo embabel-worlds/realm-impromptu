@@ -80,10 +80,12 @@ def yaml_view_names():
 NO_ANCHORS = "named none the source could be read by"
 
 
-def sweep(names, may_be_empty=(), needs_companion=()):
+def sweep(names, may_be_empty=(), needs_companion=(), short_by_design=()):
     """L1: every view answers by name on its defaults. A view in `may_be_empty` must still SUCCEED;
     one in `needs_companion` reads another realm's labels, and is skipped, loudly, when that realm
-    is not installed (the refusal names the label) — and checked like any other when it is."""
+    is not installed (the refusal names the label) — and checked like any other when it is. One in
+    `short_by_design` offers a few of many, so rows marked partial are its whole answer; a refusal or
+    no rows at all still fails it."""
     print(f"== L1: every view, by name, on its defaults ({len(names)})")
     for name in names:
         t0 = time.time()
@@ -94,11 +96,13 @@ def sweep(names, may_be_empty=(), needs_companion=()):
         if bad and name in needs_companion and re.search(r"(?i)label|undeclared|unknown|not installed", bad):
             print(f"  SKIP {name}: needs {needs_companion[name]} installed ({bad[:120]})")
             continue
-        if bad and name in may_be_empty and NO_ANCHORS in bad:
+        if bad and name in may_be_empty and NO_ANCHORS in json.dumps(env):
             # A view that starts from records this world stores (ratings, birth records) and finds
             # none is refused rather than answered empty: there is nothing to read the source by.
             # On a fresh world that IS the answer, so it counts, and says so.
             check(f"{name}", True, f"refused for want of stored records, as a fresh world must ({ms}ms)")
+        elif bad and name in short_by_design and rows and bad.startswith("PARTIAL"):
+            check(f"{name}", True, f"{rows} rows, {ms}ms (a selection, marked partial by design)")
         elif bad:
             check(f"{name}", False, bad)
         elif rows == 0 and name not in may_be_empty:

@@ -333,6 +333,17 @@
   .np-perf { font-size: .82rem; color: var(--dim); margin-top: 3px; }
   .np-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
+  /* ── About what is playing ──────────────────────────────────────────────── */
+  .about::after { content: ""; display: block; clear: both; }
+  .about[hidden] { display: none; }
+  .about { margin: 14px 0 22px; padding: 16px; border: 1px solid var(--edge-bright); border-radius: 8px; background: var(--surface-2); overflow: hidden; }
+  .about img { float: left; width: 92px; height: 112px; object-fit: cover; border-radius: 6px; margin: 2px 16px 8px 0; }
+  .about .about-who { font-size: 1.15rem; color: var(--ink); }
+  .about .about-dates { font-size: .8rem; color: var(--accent); margin: 2px 0 8px; font-family: system-ui, sans-serif; }
+  .about p { margin: 0 0 8px; line-height: 1.5; }
+  .about h3 { clear: both; margin: 12px 0 5px; font-size: .95rem; color: var(--accent); }
+  .about .source { font-size: .74rem; color: var(--dim); font-family: system-ui, sans-serif; }
+
   /* ── Panels and cards ───────────────────────────────────────────────────── */
   section.panel { display: none; }
   section.panel[aria-hidden="false"] { display: block; }
@@ -517,6 +528,10 @@
       </div>
     </div>
 
+    <!-- Who wrote what is on the stage, and why it matters. Under the player, because a name nobody
+         has explained is the point at which a newcomer stops listening. -->
+    <section class="about" id="about" aria-live="polite" hidden></section>
+
     <!-- ── Ask ──────────────────────────────────────────────────────────── -->
     <section class="panel" id="panel-ask" aria-hidden="false">
       <h2>Say what you want</h2>
@@ -591,6 +606,11 @@
       <p><code>prePiano</code> &mdash; the &ldquo;period instruments&rdquo; badge &mdash; is computed
         from the catalogue&rsquo;s own death year, not judged by a model: true when the composer died
         before 1850.</p>
+
+      <p>The panel under the player says who wrote the piece and what it is: dates and portrait from
+        Open Opus, the prose from Wikipedia in its own words and linked, through the
+        <strong>research</strong> realm. Only &ldquo;what to listen for&rdquo; is Maestro&rsquo;s, and
+        it is labelled his. A part with no source is left out.</p>
 
       <h3>2 &middot; The questions</h3>
       <p>Every named view this app runs, with the Virtual Cypher that actually executes, read back
@@ -971,6 +991,7 @@ LIMIT 50</pre>
 
   function play(work) {
     playing = work;
+    work.heardAt = new Date().toISOString();
     var frame = document.getElementById("frame");
     clear(frame);
 
@@ -1024,10 +1045,7 @@ LIMIT 50</pre>
     done.addEventListener("click", function () {
       done.disabled = true;
       done.textContent = "Noting…";
-      gw.impromptu.recordListen({
-        workId: work.workId || "", title: work.title || "", composer: work.composer || "",
-        url: work.url || "", performance: work.performance || "", source: "app", finished: true
-      }).then(function () { done.textContent = "Heard through ✓"; })
+      saveListen(work, true).then(function () { done.textContent = "Heard through ✓"; })
         .catch(function (e) { done.disabled = false; done.textContent = "Could not note that"; console.error(e); });
     });
     actions.appendChild(done);
@@ -1037,12 +1055,181 @@ LIMIT 50</pre>
      * because a work offered and ignored is a different fact from one actually started —
      * `finished: false` until they say otherwise.
      */
+    showAbout(work);
     if (work.workId) {
-      gw.impromptu.recordListen({
-        workId: work.workId, title: work.title || "", composer: work.composer || "",
-        url: work.url || "", performance: work.performance || "", source: "app", finished: false
-      }).catch(function (e) { console.error("could not record the listen", e); });
+      saveListen(work, false).catch(function (e) { console.error("could not record the listen", e); });
     }
+  }
+
+  /* ── Who wrote it, and why it matters ─────────────────────────────────── */
+  /*
+   * Facts first and quoted: the catalogue's dates and Wikipedia's own words, linked. Only "what to
+   * listen for" is Maestro's, and it is labelled his. Each part is dropped when its source has
+   * nothing, so a gap is a shorter panel and never a guess.
+   */
+  var aboutCache = {};
+  var aboutTurn = 0;
+
+  function wikiSummary(title) {
+    /* A world without the research realm has no `wikipedia`, and reaching for it throws at once. */
+    return Promise.resolve().then(function () { return gw.wikipedia.getSummary({ title: title }); }).then(function (s) {
+      return s && s.type === "standard" && s.extract ? s : null;
+    }).catch(function () { return null; });
+  }
+  function aboutComposer(work) {
+    var facts = work.composerId
+      ? gw.openopus.composerByIds({ ids: String(work.composerId) }).then(function (r) { return (r && r.composers && r.composers[0]) || {}; })
+          .catch(function () { return {}; })
+      : Promise.resolve({});
+    return facts.then(function (c) {
+      var name = c.complete_name || work.composer || "";
+      return (name ? wikiSummary(name) : Promise.resolve(null)).then(function (s) {
+        /* A shared name can land on a footballer. Only a page about a composer is this composer. */
+        var theirs = s && /compos/i.test((s.description || "") + " " + s.extract) ? s : null;
+        return { name: name, dates: [yearOf(c.birth), yearOf(c.death)].filter(Boolean).join("–"),
+                 period: c.epoch || "", portrait: c.portrait || "", wiki: theirs };
+      });
+    });
+  }
+  function plain(text) { return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+  function numberIn(title) { var m = /\bno\.?\s*(\d+)/i.exec(title || ""); return m ? m[1] : ""; }
+  function aboutWork(work, composer) {
+    var title = String(work.title || "").split(",")[0].trim();
+    if (!title || !composer.name) return Promise.resolve(null);
+    var surname = plain(work.composer || composer.name).split(" ").pop();
+    return Promise.resolve().then(function () { return gw.wikipedia.search({ q: composer.name + " " + title, limit: 5 }); }).then(function (r) {
+      var page = ((r && r.pages) || []).filter(function (p) {
+        /* The wrong numbered quartet is worse than none: the numbers must agree, both ways. */
+        return plain(p.title) !== plain(composer.name) && numberIn(p.title) === numberIn(title) &&
+          plain(p.title).indexOf(plain(title).split(" ")[0]) >= 0;
+      })[0];
+      return page ? wikiSummary(page.key || page.title) : null;
+    }).then(function (s) { return s && plain(s.extract).indexOf(surname) >= 0 ? s : null; })
+      .catch(function () { return null; });
+  }
+  function sourceLine(s) {
+    var url = s.content_urls && s.content_urls.desktop && s.content_urls.desktop.page;
+    var line = el("div", "source");
+    if (!url) { line.textContent = "From Wikipedia"; return line; }
+    var a = el("a", null, "From Wikipedia: " + s.title);
+    a.setAttribute("href", url); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener");
+    line.appendChild(a);
+    return line;
+  }
+  function listenFor(work, composer, piece) {
+    var known = [composer.wiki && composer.wiki.extract, piece && piece.extract].filter(Boolean).join(" ").slice(0, 1200);
+    return listeningRecord().then(function (record) {
+      return gw.impromptu.askMaestro({
+        guide: "maestro", record: record, askedToStop: true, conversation: conversation,
+        worksInView: [{ workId: work.workId || "", title: work.title || "", composer: composer.name || work.composer || "",
+                        composerId: work.composerId || "", genre: work.genre || "", url: "", performance: "" }],
+        question: "I am about to hear this piece and may know nothing about it or its composer. In three or four plain " +
+          "sentences: why it matters, and two concrete things a newcomer can actually hear in it, as sounds rather than as labels. Explain any technical word. Suggest nothing else. " +
+          "State no fact you are unsure of." + (known ? " Already on my screen, so do not repeat it: " + known : "")
+      });
+    }).then(function (r) { return r.answer; });
+  }
+  function drawComposer(box, c) {
+    if (c.portrait) {
+      var img = document.createElement("img");
+      img.setAttribute("src", c.portrait); img.setAttribute("alt", c.name);
+      img.addEventListener("error", function () { img.remove(); });
+      box.appendChild(img);
+    }
+    box.appendChild(el("div", "about-who", c.name || "Unknown composer"));
+    box.appendChild(el("div", "about-dates", [c.dates, c.period].filter(Boolean).join(" · ")));
+    if (c.wiki) { box.appendChild(el("p", null, c.wiki.extract)); box.appendChild(sourceLine(c.wiki)); }
+  }
+  function showAbout(work) {
+    var turn = ++aboutTurn;
+    var box = document.getElementById("about");
+    var current = function () { return turn === aboutTurn; };
+    box.hidden = false;
+    working(box, "Finding out who " + (work.composer || "this") + " was…");
+    var key = work.workId || [work.composer, work.title].join("|");
+    var found = aboutCache[key] || (aboutCache[key] = aboutComposer(work).then(function (composer) {
+      return aboutWork(work, composer).then(function (piece) { return { composer: composer, piece: piece }; });
+    }));
+    found.then(function (f) {
+      if (!current()) return;
+      var c = f.composer;
+      clear(box);
+      drawComposer(box, c);
+      box.appendChild(el("h3", null, work.title || "This piece"));
+      if (f.piece) { box.appendChild(el("p", null, f.piece.extract)); box.appendChild(sourceLine(f.piece)); }
+      box.appendChild(el("h3", null, "What to listen for, says Maestro"));
+      var his = el("div", "note work", "Thinking…");
+      box.appendChild(his);
+      if (!f.listen) f.listen = listenFor(work, c, f.piece);
+      f.listen.then(function (text) {
+        if (!current()) return;
+        clear(his); his.className = ""; renderReply(his, text);
+      }).catch(function (e) {
+        f.listen = null;
+        console.error(e);
+        if (current()) { his.className = "note"; his.textContent = "Maestro could not say just now."; }
+      });
+    });
+  }
+
+  /* ── The listening record ─────────────────────────────────────────────── */
+  /*
+   * Read and written from the PAGE, as the signed-in listener. The realm's own handlers run captured,
+   * and a captured handler has no store to write to and no read of the graph until the owner approves
+   * one, so a star pressed here must not go through them. Keys match types/music.yml, so a re-rate
+   * updates in place and finishing a work updates the listen that pressing play began.
+   */
+  function rowsFrom(cypher, params) {
+    return gw.kg.query({ cypher: cypher, params: JSON.stringify(params || {}) })
+      .then(function (res) { return (res && res.rows) ? res.rows : (res || []); });
+  }
+  var whoAmI = null;
+  function listener() {
+    if (!whoAmI) {
+      whoAmI = rowsFrom("MATCH (me:AssistantUser) RETURN me.id AS id, me.name AS name LIMIT 1").then(function (rows) {
+        if (!rows[0] || !rows[0].id) throw new Error("Could not tell who is signed in.");
+        return rows[0];
+      });
+      whoAmI.catch(function () { whoAmI = null; });
+    }
+    return whoAmI;
+  }
+  function saveListen(work, finished) {
+    if (!work.workId) return Promise.reject(new Error("This work has no catalogue id to note it under."));
+    if (!work.heardAt) work.heardAt = new Date().toISOString();
+    return listener().then(function (me) {
+      return gw.repository.createEntry({ type: "MusicalListen", data: {
+        listenKey: me.id + "::" + work.workId + "::" + work.heardAt, listenerId: me.id,
+        workId: String(work.workId), title: work.title || "", composer: work.composer || "",
+        heardAt: work.heardAt, url: work.url || "", performance: work.performance || "",
+        source: "app", finished: finished
+      } });
+    });
+  }
+  function saveRating(work, n) {
+    if (!work.workId) return Promise.reject(new Error("This work has no catalogue id to rate it under."));
+    var workId = String(work.workId), title = work.title || "", composer = work.composer || "";
+    return listener().then(function (me) {
+      /* The work first: a rating whose work was never stored is one the recommendations cannot see. */
+      return gw.repository.createEntry({ type: "MusicalWork", data: {
+        workId: workId, title: title, composer: composer, composerId: work.composerId || "",
+        genre: work.genre || "", searchQuery: work.searchQuery || [composer, title].filter(Boolean).join(" ")
+      } }).then(function () {
+        return gw.repository.createEntry({ type: "MusicalWorkRating", data: {
+          ratingKey: me.id + "::" + workId, raterId: me.id, raterName: me.name || "", workId: workId,
+          title: title, composer: composer, rating: n, heardOn: new Date().toISOString().slice(0, 10)
+        }, relations: [{ predicate: "OF", to: { type: "MusicalWork", workId: workId } }] });
+      });
+    });
+  }
+  /** What Maestro is told about the listener before he answers. */
+  function listeningRecord() {
+    return Promise.all([
+      rowsFrom("MATCH (me:AssistantUser)-[:LISTENS_AS]->(l:MusicalListener) RETURN l.knowledge AS knowledge, l.challenge AS challenge, l.challengeNote AS challengeNote LIMIT 1"),
+      rowsFrom("MATCH (me:AssistantUser)-[:RATED]->(r:MusicalWorkRating) RETURN r.composer AS composer, r.title AS title, r.rating AS rating, r.notes AS notes ORDER BY r.rating DESC, r.title ASC LIMIT 40"),
+      rowsFrom("MATCH (me:AssistantUser)-[:HEARD]->(l:MusicalListen) RETURN l.composer AS composer, l.title AS title, l.heardAt AS heardAt, l.finished AS finished ORDER BY l.heardAt DESC LIMIT 20"),
+      rowsFrom("MATCH (me:AssistantUser)-[:HAS_TASTE]->(t:MusicalTaste) RETURN t.kind AS kind, t.value AS value, t.stance AS stance, t.because AS because ORDER BY t.stance ASC, t.value ASC LIMIT 30")
+    ]).then(function (r) { return { listener: r[0][0] || null, ratings: r[1], listens: r[2], stances: r[3] }; });
   }
 
   /** A 1-10 rating, pre-filled from what they already said. */
@@ -1058,11 +1245,7 @@ LIMIT 50</pre>
     }
     function submit(n) {
       current = n; paint(n); label.textContent = "Saving…";
-      gw.impromptu.rateWork({
-        workId: work.workId || "", rating: n, title: work.title || "",
-        composer: work.composer || "", composerId: work.composerId || "",
-        genre: work.genre || "", searchQuery: work.searchQuery || ""
-      }).then(function () { label.textContent = n + "/10 ✓"; })
+      saveRating(work, n).then(function () { label.textContent = n + "/10 ✓"; })
         .catch(function (e) { label.textContent = "Failed"; console.error(e); });
     }
     for (var i = 1; i <= 10; i++) {
@@ -1134,6 +1317,9 @@ LIMIT 50</pre>
       });
       row.appendChild(find);
     }
+    var about = el("button", "btn", "Who and what is this?");
+    about.addEventListener("click", function () { showAbout(w); document.getElementById("about").scrollIntoView({ block: "center" }); });
+    row.appendChild(about);
     card.appendChild(row);
     return card;
   }
@@ -1195,11 +1381,14 @@ LIMIT 50</pre>
     working(out, listen
       ? "Generating works for that, then finding a recording for each — a minute or so on a cold cache."
       : "Generating works for that — a few seconds.");
-    runView(listen ? "SomethingToHear" : "SomethingToHearFast", { ask: ask })
+    var view = listen ? "SomethingToHear" : "SomethingToHearFast";
+    /* The generator now and then proposes nothing at all, and the same words asked again are answered. */
+    runView(view, { ask: ask })
+      .then(function (rows) { return rows.length ? rows : runView(view, { ask: ask }); })
       .then(function (rows) {
         renderWorks(out, rows, function (r) {
           return {
-            workId: r.WorkId || "", title: r.Work, composer: r.Composer, genre: r.Genre,
+            workId: r.WorkId || "", composerId: r.ComposerId || "", title: r.Work, composer: r.Composer, genre: r.Genre,
             url: r.Recording || "", performance: r.Performance || "",
             searchQuery: [r.Composer, r.Work].filter(Boolean).join(" ")
           };
@@ -1223,6 +1412,8 @@ LIMIT 50</pre>
   function loadEra() {
     var era = eraPick.value;
     var out = document.getElementById("eraOut");
+    composerTurn++;
+    out.hidden = false;
     clear(document.getElementById("composerOut"));
     working(out, "Reading the catalogue for the " + era + "…");
     runView("ComposersOfEra", { era: era }).then(function (rows) {
@@ -1247,7 +1438,12 @@ LIMIT 50</pre>
           b.appendChild(el("span", "badge period", "period instruments"));
           card.appendChild(b);
         }
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
         card.addEventListener("click", function () { loadComposer(r); });
+        card.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); loadComposer(r); }
+        });
         grid.appendChild(card);
       });
       out.appendChild(grid);
@@ -1257,10 +1453,36 @@ LIMIT 50</pre>
   document.getElementById("eraGo").addEventListener("click", loadEra);
   eraPick.addEventListener("change", loadEra);
 
+  /*
+   * A composer takes the place of the list they were picked from. Drawn after it, they land screens
+   * below the face that was clicked, and the click looks dead.
+   */
+  var composerTurn = 0;
   function loadComposer(c) {
+    var turn = ++composerTurn;
+    var list = document.getElementById("eraOut");
     var out = document.getElementById("composerOut");
+    list.hidden = true;
+    clear(out);
+    var back = el("button", "btn", "← All " + eraPick.value + " composers");
+    back.addEventListener("click", function () { composerTurn++; clear(out); list.hidden = false; });
+    out.appendChild(back);
+    var who = el("section", "about");
+    out.appendChild(who);
+    working(who, "Finding out who " + (c.ShortName || c.Composer) + " was…");
+    aboutComposer({ composerId: c.ComposerId, composer: c.ShortName || c.Composer }).then(function (found) {
+      clear(who);
+      drawComposer(who, found);
+    });
+    var works = el("div");
+    out.appendChild(works);
+    out.scrollIntoView({ behavior: "smooth", block: "start" });
+    loadWorks(c, works, function () { return turn === composerTurn; });
+  }
+  function loadWorks(c, out, current) {
     working(out, "The catalogue's best-known works by " + (c.ShortName || c.Composer) + "…");
     runView("MeetAComposerFast", { composerId: String(c.ComposerId || "") }).then(function (rows) {
+      if (!current()) return;
       clear(out);
       var h = el("h2", null, (c.Composer || c.ShortName || "") + " — where to start");
       out.appendChild(h);
@@ -1312,7 +1534,7 @@ LIMIT 50</pre>
       }
       renderWorks(out, rows, function (r) {
         return {
-          workId: r.WorkId || "", title: r.Work, composer: r.Composer, genre: r.Genre,
+          workId: r.WorkId || "", composerId: r.ComposerId || "", title: r.Work, composer: r.Composer, genre: r.Genre,
           url: r.Recording || "", performance: r.Performance || "",
           searchQuery: [r.Composer, r.Work].filter(Boolean).join(" ")
         };
@@ -1473,7 +1695,8 @@ LIMIT 50</pre>
     var pending = addTurn("him", "_Thinking…_");
     var go = document.getElementById("guideGo");
     go.disabled = true;
-    gw.impromptu.askMaestro({
+    listeningRecord().then(function (record) { return gw.impromptu.askMaestro({
+      record: record,
       question: question,
       guide: "maestro",
       history: history.slice(0, -1),
@@ -1486,7 +1709,7 @@ LIMIT 50</pre>
       }),
       askedToStop: askedToStop,
       conversation: conversation
-    }).then(function (r) {
+    }); }).then(function (r) {
       clear(pending);
       pending.appendChild(el("span", "lead", r.guideName || "Maestro"));
       renderReply(pending, r.answer);
@@ -1516,8 +1739,9 @@ LIMIT 50</pre>
     box.value = "";
     ask(q);
   });
+  /* Enter sends and Shift+Enter starts a line. An Enter that is choosing an IME candidate is neither. */
   document.getElementById("guideInput").addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
       document.getElementById("guideGo").click();
     }

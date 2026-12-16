@@ -258,7 +258,9 @@
       {% for a in anchors %}{{ a.title }}
       {% endfor %}
       {% if exclude %}
-      Do NOT suggest any of these — they have heard them, or you have already suggested them:
+      WORKS already suggested or already heard, so do not name these again. The host also puts the
+      listener's own request in this list. A line that repeats the request is not a work and rules
+      nothing out: the request above is what you are to ANSWER.
       {% for e in exclude %}- {{ e }}
       {% endfor %}
       {% endif %}

@@ -325,6 +325,17 @@ interface AiGateway {
   ai: { complete(a: { prompt: string; role?: string; skills?: string[] }): Promise<unknown> };
 }
 
+/**
+ * The prose out of a model call, whichever of the two shapes the host returns: the bare string, or
+ * `{ text, truncated }` for a handler running captured. The envelope is the host's and never the
+ * guide's words, so a shape that is neither fails the turn rather than being shown to the listener.
+ */
+const proseOf = (reply: unknown): string => {
+  const text = typeof reply === "string" ? reply : (reply as { text?: unknown } | null | undefined)?.text;
+  if (typeof text !== "string" || !text.trim()) throw new Error("The model returned no reply. Ask again.");
+  return text.trim();
+};
+
 /** Rows out of the graph, whichever of the two shapes the gateway returns them in. */
 const rowsOf = <T>(res: { rows?: T[] } | T[] | null | undefined): T[] => {
   if (!res) return [];
@@ -616,41 +627,21 @@ const transcript = (history: Turn[] | undefined): string =>
     .filter((l) => l.length > 5)
     .join("\n\n");
 
-/**
- * Ask a guide about music, grounded in what this listener has actually done.
- *
- * Everything factual is assembled HERE and handed over: their ratings, what they have been played,
- * the boundaries they have stated, where they have got to as a listener, the works the surface is
- * showing, and — computed, never inferred — which of those composers died before 1850. That last one
- * is the reason this verb exists rather than letting the model reason from a date: Maestro's third
- * position is to push period performance for pre-1850 music, and a model asked to work out which
- * music that is from memory puts Mendelssohn on gut strings.
- *
- * The persona arrives from the compiled brief, so the voice here and the voice in chat are the same
- * authored file. Its `objective` is withheld when the caller says the listener has asked to stop
- * being pushed — the same brake the host applies to the agent conversation, for the same reason.
- */
-export async function askMaestro(
-  ctx: GenericGatewayContext,
-  args: {
-    question: string;
-    guide?: string;
-    history?: Turn[];
-    worksInView?: WorkInView[];
-    /** True once the listener has asked not to be pushed. Suppresses the advocacy, never the help. */
-    askedToStop?: boolean;
-    conversation?: string;
-    role?: string;
-  },
-): Promise<GuideAnswer> {
-  const slug = (args.guide ?? "maestro").trim().toLowerCase();
-  const who: PersonaBrief | undefined = personaBySlug(slug);
-  if (!who) throw new Error(`No guide called '${slug}'. This realm ships: ${personaSlugs().join(", ")}.`);
-  const question = (args.question ?? "").trim().slice(0, MAX_QUESTION);
-  if (!question) throw new Error("No question asked.");
+/** What a listener has done, as the guide reads it. */
+export interface ListeningRecord {
+  listener?: { knowledge?: string | null; challenge?: number | null; challengeNote?: string | null } | null;
+  ratings?: { composer?: string | null; title?: string | null; rating?: number | null; notes?: string | null }[];
+  listens?: { composer?: string | null; title?: string | null; heardAt?: string | null; finished?: boolean | null }[];
+  stances?: { kind?: string | null; value?: string | null; stance?: string | null; because?: string | null }[];
+}
 
-  /* What this listener has actually done. Four cheap reads over stored rows — no virtual joins, so
-   * no generation and no web calls: a chat turn must not cost a minute before it starts. */
+/**
+ * The record read from the graph, for a caller that did not bring one. Four cheap reads over stored
+ * rows — no virtual joins, so no generation and no web calls: a chat turn must not cost a minute
+ * before it starts. A host that runs handlers captured refuses these until the owner approves the
+ * realm's graph reads, which installing it does not do.
+ */
+const readRecord = async (ctx: GenericGatewayContext): Promise<ListeningRecord> => {
   const [listener, ratings, listens, stances] = await Promise.all([
     queryRows<{ knowledge?: string; challenge?: number; challengeNote?: string }>(
       ctx,
@@ -676,8 +667,53 @@ export async function askMaestro(
        ORDER BY t.stance ASC, t.value ASC LIMIT 30`,
     ),
   ]);
+  return { listener: listener[0] ?? null, ratings, listens, stances };
+};
 
-  const level = listener[0] ?? {};
+/**
+ * Ask a guide about music, grounded in what this listener has actually done.
+ *
+ * Everything factual is assembled HERE and handed over: their ratings, what they have been played,
+ * the boundaries they have stated, where they have got to as a listener, the works the surface is
+ * showing, and — computed, never inferred — which of those composers died before 1850. That last one
+ * is the reason this verb exists rather than letting the model reason from a date: Maestro's third
+ * position is to push period performance for pre-1850 music, and a model asked to work out which
+ * music that is from memory puts Mendelssohn on gut strings.
+ *
+ * The persona arrives from the compiled brief, so the voice here and the voice in chat are the same
+ * authored file. Its `objective` is withheld when the caller says the listener has asked to stop
+ * being pushed — the same brake the host applies to the agent conversation, for the same reason.
+ */
+export async function askMaestro(
+  ctx: GenericGatewayContext,
+  args: {
+    question: string;
+    guide?: string;
+    history?: Turn[];
+    worksInView?: WorkInView[];
+    /**
+     * What this listener has done, from a caller that already reads as them. The app sends it, so a
+     * turn there needs no grant; left out, it is read here.
+     */
+    record?: ListeningRecord;
+    /** True once the listener has asked not to be pushed. Suppresses the advocacy, never the help. */
+    askedToStop?: boolean;
+    conversation?: string;
+    role?: string;
+  },
+): Promise<GuideAnswer> {
+  const slug = (args.guide ?? "maestro").trim().toLowerCase();
+  const who: PersonaBrief | undefined = personaBySlug(slug);
+  if (!who) throw new Error(`No guide called '${slug}'. This realm ships: ${personaSlugs().join(", ")}.`);
+  const question = (args.question ?? "").trim().slice(0, MAX_QUESTION);
+  if (!question) throw new Error("No question asked.");
+
+  const record = args.record ?? (await readRecord(ctx));
+  const ratings = record.ratings ?? [];
+  const listens = record.listens ?? [];
+  const stances = record.stances ?? [];
+
+  const level = record.listener ?? {};
   const knowledge = (level.knowledge ?? "casual").trim();
   const challenge = wholeInRange(level.challenge, 1, 10) ?? 4;
 
@@ -747,6 +783,12 @@ Reply in your own voice, as markdown, in a few short paragraphs at most. No prea
 
 Answer the question they actually asked, in the register they asked it in.
 
+INTRODUCE WHOEVER YOU NAME. Do not assume they know a composer because you do. The first time you name
+one in this conversation, say in a clause who they were and why they matter, unless the listener named
+them first or their record shows they know them. Say it about the person — where and when, and what
+they did that nobody had — never about where their name appears on this page. "Elliott Carter, the American modernist whose quartets
+give each player a separate character" is an introduction; "Carter's Second" is a door left shut.
+
 LINKS. ${inView.some((w) => w.url) ? `The ONLY web addresses that exist for you are the ones listed above under
 what is on their screen. You may link those, exactly as written, with the performers as the link text.` : `NO web address has been given to you in this turn, so you have none to give.`}
 You are not running a search and you cannot look anything up: this is one message, with the facts above
@@ -774,7 +816,7 @@ send it, check whether the reply contains a recommendation they did not ask for 
 
   /* Every URL the model was actually given. Anything else in the reply was invented. */
   const guarded = stripUngroundedLinks(
-    (typeof answer === "string" ? answer : JSON.stringify(answer)).trim(),
+    proseOf(answer),
     inView.map((w) => String(w.url ?? "")),
   );
 

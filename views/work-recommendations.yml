@@ -35,7 +35,9 @@
            w.title    AS Work,
            rec.title  AS Performance,
            rec.url    AS Recording,
-           overlap    AS LovedWorksPointingHere
+           overlap    AS LovedWorksPointingHere,
+           w.workId   AS WorkId,
+           w.composerId AS ComposerId
     LIMIT 5
 
 # Recommendations from your taste AS A WHOLE — a two-stage chain (fan-IN MusicalTasteSummary → fan-OUT
@@ -56,7 +58,9 @@
            w.title    AS Work,
            w.genre    AS Genre,
            rec.title  AS Performance,
-           rec.url    AS Recording
+           rec.url    AS Recording,
+           w.workId   AS WorkId,
+           w.composerId AS ComposerId
     LIMIT 8
 
 # Cheap browse view — chamber-music picks from what you've loved, titles only (no per-work web calls).
@@ -67,7 +71,8 @@
     MATCH (rt)-[:SIMILAR_TO]->(w:MusicalWork)
     WHERE NOT EXISTS { (me)-[:RATED]->(seen:MusicalWorkRating) WHERE seen.workId = w.workId }
       AND w.genre CONTAINS 'Chamber'
-    RETURN DISTINCT w.composer AS Composer, w.title AS Work, w.genre AS Genre
+    RETURN DISTINCT w.composer AS Composer, w.title AS Work, w.genre AS Genre,
+           w.workId AS WorkId, w.composerId AS ComposerId
     ORDER BY Composer ASC, Work ASC
 
 # The anti-recommendation, for fun: works like the ones you rated LOW. Titles only — no recording (you

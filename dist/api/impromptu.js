@@ -190,6 +190,17 @@ async function popularComposers(ctx, _args) {
  * not what anyone would knowingly sign.
  * ────────────────────────────────────────────────────────────────────────────────────────────── */
 const personas_js_1 = require("../generated/personas.js");
+/**
+ * The prose out of a model call, whichever of the two shapes the host returns: the bare string, or
+ * `{ text, truncated }` for a handler running captured. The envelope is the host's and never the
+ * guide's words, so a shape that is neither fails the turn rather than being shown to the listener.
+ */
+const proseOf = (reply) => {
+    const text = typeof reply === "string" ? reply : reply?.text;
+    if (typeof text !== "string" || !text.trim())
+        throw new Error("The model returned no reply. Ask again.");
+    return text.trim();
+};
 /** Rows out of the graph, whichever of the two shapes the gateway returns them in. */
 const rowsOf = (res) => {
     if (!res)
@@ -385,6 +396,28 @@ const transcript = (history) => (history ?? [])
     .filter((l) => l.length > 5)
     .join("\n\n");
 /**
+ * The record read from the graph, for a caller that did not bring one. Four cheap reads over stored
+ * rows — no virtual joins, so no generation and no web calls: a chat turn must not cost a minute
+ * before it starts. A host that runs handlers captured refuses these until the owner approves the
+ * realm's graph reads, which installing it does not do.
+ */
+const readRecord = async (ctx) => {
+    const [listener, ratings, listens, stances] = await Promise.all([
+        queryRows(ctx, `MATCH (me:AssistantUser)-[:LISTENS_AS]->(l:MusicalListener)
+       RETURN l.knowledge AS knowledge, l.challenge AS challenge, l.challengeNote AS challengeNote LIMIT 1`),
+        queryRows(ctx, `MATCH (me:AssistantUser)-[:RATED]->(r:MusicalWorkRating)
+       RETURN r.composer AS composer, r.title AS title, r.rating AS rating, r.notes AS notes
+       ORDER BY r.rating DESC, r.title ASC LIMIT 40`),
+        queryRows(ctx, `MATCH (me:AssistantUser)-[:HEARD]->(l:MusicalListen)
+       RETURN l.composer AS composer, l.title AS title, l.heardAt AS heardAt, l.finished AS finished
+       ORDER BY l.heardAt DESC LIMIT 20`),
+        queryRows(ctx, `MATCH (me:AssistantUser)-[:HAS_TASTE]->(t:MusicalTaste)
+       RETURN t.kind AS kind, t.value AS value, t.stance AS stance, t.because AS because
+       ORDER BY t.stance ASC, t.value ASC LIMIT 30`),
+    ]);
+    return { listener: listener[0] ?? null, ratings, listens, stances };
+};
+/**
  * Ask a guide about music, grounded in what this listener has actually done.
  *
  * Everything factual is assembled HERE and handed over: their ratings, what they have been played,
@@ -406,22 +439,11 @@ async function askMaestro(ctx, args) {
     const question = (args.question ?? "").trim().slice(0, MAX_QUESTION);
     if (!question)
         throw new Error("No question asked.");
-    /* What this listener has actually done. Four cheap reads over stored rows — no virtual joins, so
-     * no generation and no web calls: a chat turn must not cost a minute before it starts. */
-    const [listener, ratings, listens, stances] = await Promise.all([
-        queryRows(ctx, `MATCH (me:AssistantUser)-[:LISTENS_AS]->(l:MusicalListener)
-       RETURN l.knowledge AS knowledge, l.challenge AS challenge, l.challengeNote AS challengeNote LIMIT 1`),
-        queryRows(ctx, `MATCH (me:AssistantUser)-[:RATED]->(r:MusicalWorkRating)
-       RETURN r.composer AS composer, r.title AS title, r.rating AS rating, r.notes AS notes
-       ORDER BY r.rating DESC, r.title ASC LIMIT 40`),
-        queryRows(ctx, `MATCH (me:AssistantUser)-[:HEARD]->(l:MusicalListen)
-       RETURN l.composer AS composer, l.title AS title, l.heardAt AS heardAt, l.finished AS finished
-       ORDER BY l.heardAt DESC LIMIT 20`),
-        queryRows(ctx, `MATCH (me:AssistantUser)-[:HAS_TASTE]->(t:MusicalTaste)
-       RETURN t.kind AS kind, t.value AS value, t.stance AS stance, t.because AS because
-       ORDER BY t.stance ASC, t.value ASC LIMIT 30`),
-    ]);
-    const level = listener[0] ?? {};
+    const record = args.record ?? (await readRecord(ctx));
+    const ratings = record.ratings ?? [];
+    const listens = record.listens ?? [];
+    const stances = record.stances ?? [];
+    const level = record.listener ?? {};
     const knowledge = (level.knowledge ?? "casual").trim();
     const challenge = wholeInRange(level.challenge, 1, 10) ?? 4;
     /* WHICH of the works on screen predate the modern orchestra — computed from the catalogue's own
@@ -487,6 +509,12 @@ Reply in your own voice, as markdown, in a few short paragraphs at most. No prea
 
 Answer the question they actually asked, in the register they asked it in.
 
+INTRODUCE WHOEVER YOU NAME. Do not assume they know a composer because you do. The first time you name
+one in this conversation, say in a clause who they were and why they matter, unless the listener named
+them first or their record shows they know them. Say it about the person — where and when, and what
+they did that nobody had — never about where their name appears on this page. "Elliott Carter, the American modernist whose quartets
+give each player a separate character" is an introduction; "Carter's Second" is a door left shut.
+
 LINKS. ${inView.some((w) => w.url) ? `The ONLY web addresses that exist for you are the ones listed above under
 what is on their screen. You may link those, exactly as written, with the performers as the link text.` : `NO web address has been given to you in this turn, so you have none to give.`}
 You are not running a search and you cannot look anything up: this is one message, with the facts above
@@ -511,7 +539,7 @@ send it, check whether the reply contains a recommendation they did not ask for 
         ...(args.role ? { role: args.role } : {}),
     });
     /* Every URL the model was actually given. Anything else in the reply was invented. */
-    const guarded = (0, exports.stripUngroundedLinks)((typeof answer === "string" ? answer : JSON.stringify(answer)).trim(), inView.map((w) => String(w.url ?? "")));
+    const guarded = (0, exports.stripUngroundedLinks)(proseOf(answer), inView.map((w) => String(w.url ?? "")));
     return {
         guide: who.slug,
         guideName: who.name,

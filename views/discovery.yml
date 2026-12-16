@@ -41,7 +41,9 @@
            w.title       AS Work,
            w.genre       AS Genre,
            rec.title     AS Performance,
-           rec.url       AS Recording
+           rec.url       AS Recording,
+           w.workId      AS WorkId,
+           w.composerId  AS ComposerId
     LIMIT 8
 
 # The same request, titles only — no per-work web search, so it answers in seconds rather than a
@@ -57,7 +59,8 @@
       description: "What you want, in your own words."
   cypher: |
     MATCH (lr:ListeningRequest {request: $ask})-[:OPENS_WITH]->(w:MusicalWork)
-    RETURN DISTINCT w.composer AS Composer, w.title AS Work, w.genre AS Genre
+    RETURN DISTINCT w.composer AS Composer, w.title AS Work, w.genre AS Genre,
+           w.workId AS WorkId, w.composerId AS ComposerId
     ORDER BY Composer ASC, Work ASC
 
 # Browse by period. A fact from the catalogue: no generation, no ratings, no model. The handhold for
@@ -119,7 +122,9 @@
            w.genre           AS Genre,
            full.prePiano     AS PeriodInstruments,
            rec.title         AS Performance,
-           rec.url           AS Recording
+           rec.url           AS Recording,
+           w.workId          AS WorkId,
+           w.composerId      AS ComposerId
     LIMIT 12
 
 # The same catalogue listing with no recording lookup — instant, for a surface that is drawing a list
