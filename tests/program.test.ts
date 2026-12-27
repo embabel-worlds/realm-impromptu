@@ -1,11 +1,11 @@
 /**
- * Tests for the concert-programme lens's deterministic core (src/lens/program.ts)
+ * Tests for the concert-programme lens's deterministic core (lenses/program.ts)
  * — the arithmetic half the LLM is unreliable at. The aesthetic arrangement
  * itself is the LLM's job and is not unit-tested here; these guard that a garbled
  * or over-long reply can never produce a broken or out-of-budget programme.
  */
 import { describe, it, expect } from "vitest";
-import { parseArrangement, fitToBudget } from "../src/lens/program";
+import { parseArrangement, fitToBudget } from "../lenses/program";
 
 describe("parseArrangement", () => {
   it("parses a clean reply and coerces the fields", () => {

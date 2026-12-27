@@ -6,17 +6,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "personas": "node scripts/personas.mjs",
-    "build": "npm run personas && tsc -p tsconfig.build.json && node -e \"require('fs').writeFileSync('dist/package.json', '{\\\"type\\\":\\\"commonjs\\\"}')\" && embabel-build-manifest",
-    "manifest": "embabel-build-manifest",
-    "check": "npm run typecheck && npm run build && npm test && npm run test:app",
+    "check": "npm run typecheck && npm test && npm run test:app",
     "test:app": "playwright test"
   },
   "devDependencies": {
-    "@embabel/runtime-types": "git+https://github.com/embabel-worlds/runtime-types.git#v0.0.1",
     "@playwright/test": "^1.63.0",
     "@types/node": "^20.19.43",
     "ajv": "^8.20.0",
-    "typescript": "^5.4.0",
+    "typescript": "^5.9.0",
     "vitest": "^1.6.0"
   }
 }

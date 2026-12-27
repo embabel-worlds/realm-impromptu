@@ -74,7 +74,8 @@ appliance — see **Testing** below, and embabel/me#2372, embabel/me#2373.
 | `views/` , `lenses/` | Saved Cypher views — tabular "listen + score" recommendations (`WorkRecommendations`, `TasteBasedRecommendations`: composer, work, a YouTube recording, an IMSLP score), cheap browse views (`ChamberRecommendations`, `WorksYoullProbablyDislike`), and `MyMusicTaste` (falls back to "No works rated") — plus JS lenses (`Rated Works`, `Recommendations You Can Hear`, `Your Music Taste`, `Top 3 — Scores`). |
 | `focuses/music.yml` | `/focus music` — scopes chat to this realm + the `maestro` persona. |
 | `apps/MusicalWork.component.js` | The `MusicalWork` entity card: play button (top YouTube recording), composer, genre badges, and a 1–10 rating widget. |
-| `src/api/work.ts` | The **`MusicalWork` type** — a TypeScript class `extends Entity`. Fields are the shape; async methods (`work.recordings`, `work.details`, `work.rate`, inherited `work.neighbors`) are affordances callable on an in-scope object. Built to `dist/`. |
+| `wasm/work.ts` | The **`MusicalWork` type** — a TypeScript class `extends Entity`. Fields are the shape; async methods (`work.recordings`, `work.details`, `work.rate`, inherited `work.neighbors`) are affordances callable on an in-scope object. |
+| `wasm/handlers.ts` | The functions under `gateway.impromptu` (the catalogue lookups, `askMaestro`, the `record…` functions) and the entry the host builds to WebAssembly. |
 
 ## Setup
 
@@ -214,7 +215,7 @@ WHERE NOT EXISTS { (s:MusicalWorkRating) WHERE s.workId = w.workId }
 RETURN DISTINCT w.composer, w.title LIMIT 20
 ```
 
-## Type methods (`src/api/work.ts`)
+## Type methods (`wasm/work.ts`)
 
 `MusicalWork extends Entity`. Its async methods are affordances on an in-scope
 work object:
@@ -224,14 +225,22 @@ work object:
 - `work.rate({ rating, notes?, heardOn? })` → record a `MusicalWorkRating` (auto-links `RATED`).
 - `work.neighbors({ hops })` → inherited graph walk from this work's node.
 
-Build and test:
+Check and test:
 
 ```bash
 npm install
 npm run typecheck
 npm test          # vitest — methods run against a mocked gateway, no keys needed
-npm run build     # tsc -> dist/ + manifest
 ```
+
+There is no build to run: the host builds `wasm/handlers.ts` to WebAssembly when it installs the realm.
+Besides files under `wasm/`, the source imports only `@embabel/realm-types`, which the host provides and
+`tests/realm-types.ts` stands in for here.
+
+`dist/manifest.json` is written by hand and committed. It lists each function with the description and
+the JSON Schemas a caller sees, so change it together with the source: `tests/manifest.test.ts` fails
+when the two name different functions, but it doesn't compare descriptions or schemas. After editing a
+guide's `brief.yml`, run `npm run personas` to write `wasm/personas.ts`.
 
 ## Why no separate Composer / Performer entities?
 
@@ -246,7 +255,7 @@ Open Opus bulk-population, a separate concern from this query-time realm.
 ## Testing
 
 ```bash
-npm run check          # typecheck + build + 52 unit tests + the served-app tests
+npm run check          # typecheck + the unit tests + the served-app tests
 ```
 
 `npm test` is the unit suite: the catalogue reshaping, the `prePiano` derivation, the widening chain,
