@@ -76,7 +76,7 @@ describe("the published names", () => {
   /* The host finds exports by scanning the text, and askMaestro's nested templates end what it can see. */
   it("come from exports the host can find: none is written after askMaestro", () => {
     const source = readFileSync("wasm/handlers.ts", "utf8");
-    expect([...source.matchAll(/^export (?:async function|class) (\w+)/gm)].at(-1)?.[1]).toBe("askMaestro");
+    expect([...source.matchAll(/^export (?:(?:async )?function|class|const) (\w+)/gm)].at(-1)?.[1]).toBe("askMaestro");
   });
 });
 
