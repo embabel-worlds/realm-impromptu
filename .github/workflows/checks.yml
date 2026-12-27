@@ -22,4 +22,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
+      # typecheck regenerates wasm/personas.ts, so compare it with the committed copy.
+      - run: git diff --exit-code -- wasm/personas.ts
       - run: npm test
