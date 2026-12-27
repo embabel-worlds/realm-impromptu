@@ -23,5 +23,6 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       # typecheck regenerates wasm/personas.ts, so compare it with the committed copy.
-      - run: git diff --exit-code -- wasm/personas.ts
+      - name: Check wasm/personas.ts is current (if not, run "npm run personas" and commit it)
+        run: git diff --exit-code -- wasm/personas.ts
       - run: npm test
