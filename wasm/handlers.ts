@@ -1,9 +1,9 @@
 /*
  * The realm's verbs: `gateway.impromptu.*`.
  *
- * Namespaced on the realm rather than on what the verbs do, because a manifest namespace is the
- * basename of this file and it is world-level. `gateway.catalogue.*` reads better right up to the
- * day a second realm wants a catalogue — the same reason every type here is `Musical*`.
+ * Namespaced on the realm rather than on what the verbs do, because a manifest namespace is
+ * world-level. `gateway.catalogue.*` reads better right up to the day a second realm wants a
+ * catalogue — the same reason every type here is `Musical*`.
  *
  * Two groups. FIRST, the Open Opus catalogue reshaped into what the graph declares: four verbs, each
  * also a producer (producers/impromptu.yml). They exist rather than pointing a raw remote producer at
@@ -27,7 +27,16 @@
  * SECOND, the listening record and the guide: what a person heard, what they think of a dimension of
  * music, and Maestro's turn. Those are at the bottom of the file.
  */
-import type { GenericGatewayContext } from "@embabel/runtime-types";
+import { stripUngroundedLinks } from "./links.ts";
+import { personaBySlug, personaSlugs } from "./personas.ts";
+import type { PersonaBrief } from "./personas.ts";
+import { MusicalWork } from "./work.ts";
+
+/**
+ * `MusicalWork` under the name its methods are called by: `work.rate` runs on the exported class whose
+ * name in lower case is `work`.
+ */
+export class Work extends MusicalWork {}
 
 /**
  * The year before which a period-instrument performance is closer to what was written. 1850 is a
@@ -67,6 +76,11 @@ interface WorkListResponse {
 
 interface OmnisearchResponse {
   results?: { composer?: CatalogueComposer | null; work?: CatalogueWork | null }[];
+}
+
+/** What the host hands a verb beside its input: the gateway, which each verb reads as the slice it uses. */
+export interface VerbContext {
+  gateway: object;
 }
 
 /** The slice of the gateway these verbs reach. */
@@ -152,12 +166,12 @@ const composerRecord = (c: CatalogueComposer): ComposerRecord => ({
  * the work keeps its denormalised `composer` string and loses only the portrait.
  */
 export async function findComposersByIds(
-  ctx: GenericGatewayContext,
   args: { ids: string[] },
+  ctx: VerbContext,
 ): Promise<ComposerRecord[]> {
   const ids = Array.from(new Set((args.ids ?? []).map((i) => String(i).trim()).filter(Boolean)));
   if (!ids.length) return [];
-  const api = (ctx as unknown as CatalogueGateway).openopus;
+  const api = (ctx.gateway as CatalogueGateway).openopus;
   const res = await api.composerByIds({ ids: ids.join(",") });
   return (res.composers ?? []).filter((c) => c && c.id).map(composerRecord);
 }
@@ -171,12 +185,12 @@ export async function findComposersByIds(
  * generated edge is dropped rather than pointing at a composer who does not exist.
  */
 export async function findComposersByName(
-  ctx: GenericGatewayContext,
   args: { name: string },
+  ctx: VerbContext,
 ): Promise<ComposerRecord[]> {
   const name = (args.name ?? "").trim();
   if (!name) return [];
-  const api = (ctx as unknown as CatalogueGateway).openopus;
+  const api = (ctx.gateway as CatalogueGateway).openopus;
   const res = await api.omnisearch({ query: name, offset: 0 });
   /*
    * The first hit whose composer the search actually matched. A work hit carries its composer too,
@@ -195,12 +209,12 @@ export async function findComposersByName(
  * have this verb pretend to a judgement it is not making.
  */
 export async function findComposersOfEra(
-  ctx: GenericGatewayContext,
   args: { eras: string[] },
+  ctx: VerbContext,
 ): Promise<ComposerRecord[]> {
   const eras = Array.from(new Set((args.eras ?? []).map((e) => String(e).trim()).filter(Boolean)));
   if (!eras.length) return [];
-  const api = (ctx as unknown as CatalogueGateway).openopus;
+  const api = (ctx.gateway as CatalogueGateway).openopus;
   const out: ComposerRecord[] = [];
   for (const era of eras) {
     const res = await api.composersByEpoch({ epoch: era });
@@ -246,14 +260,14 @@ const askedGenre = (genre: string | string[] | undefined): string => {
  * the composer lives at the top of the response while the works live in an array beside it.
  */
 export async function findWorksOfComposer(
-  ctx: GenericGatewayContext,
   args: { composerIds: string[]; genre?: string | string[] },
+  ctx: VerbContext,
 ): Promise<CatalogueWorkRecord[]> {
   const ids = Array.from(new Set((args.composerIds ?? []).map((i) => String(i).trim()).filter(Boolean)));
   if (!ids.length) return [];
   const asked = askedGenre(args.genre);
   const chain: readonly string[] = asked ? [asked] : WIDENING;
-  const api = (ctx as unknown as CatalogueGateway).openopus;
+  const api = (ctx.gateway as CatalogueGateway).openopus;
   const out: CatalogueWorkRecord[] = [];
   for (const composerId of ids) {
     for (const genre of chain) {
@@ -288,10 +302,10 @@ export async function findWorksOfComposer(
  * that wants a starting point calls it directly.
  */
 export async function popularComposers(
-  ctx: GenericGatewayContext,
   _args: Record<string, never>,
+  ctx: VerbContext,
 ): Promise<ComposerRecord[]> {
-  const api = (ctx as unknown as CatalogueGateway).openopus;
+  const api = (ctx.gateway as CatalogueGateway).openopus;
   const res = await api.popularComposers({});
   return (res.composers ?? []).filter((c) => c && c.id).map(composerRecord);
 }
@@ -305,8 +319,6 @@ export async function popularComposers(
  * [data]` would be a licence to create any entry of any type, which is not what this agent needs and
  * not what anyone would knowingly sign.
  * ────────────────────────────────────────────────────────────────────────────────────────────── */
-
-import { personaBySlug, personaSlugs, type PersonaBrief } from "../generated/personas.js";
 
 /** The person a write is attributed to. Their AssistantUser node also carries `Person`. */
 interface CurrentPerson {
@@ -342,13 +354,13 @@ const rowsOf = <T>(res: { rows?: T[] } | T[] | null | undefined): T[] => {
   return Array.isArray(res) ? res : (res.rows ?? []);
 };
 
-const queryRows = async <T>(ctx: GenericGatewayContext, cypher: string, params: Record<string, unknown> = {}): Promise<T[]> => {
-  const res = await (ctx as unknown as StoreGateway).kg.query({ cypher, params: JSON.stringify(params) });
+const queryRows = async <T>(ctx: VerbContext, cypher: string, params: Record<string, unknown> = {}): Promise<T[]> => {
+  const res = await (ctx.gateway as StoreGateway).kg.query({ cypher, params: JSON.stringify(params) });
   return rowsOf(res as { rows?: T[] } | T[]);
 };
 
 /** The current user's own Person id and name, from the scoped graph. */
-const currentPerson = async (ctx: GenericGatewayContext): Promise<CurrentPerson> => {
+const currentPerson = async (ctx: VerbContext): Promise<CurrentPerson> => {
   const rows = await queryRows<CurrentPerson>(
     ctx,
     "MATCH (me:AssistantUser) RETURN me.id AS id, me.name AS name LIMIT 1",
@@ -379,7 +391,6 @@ export interface WriteResult {
  * weekly identically to one who heard it once and never again, and those are opposite facts.
  */
 export async function recordListen(
-  ctx: GenericGatewayContext,
   args: {
     workId: string;
     title?: string;
@@ -389,6 +400,7 @@ export async function recordListen(
     source?: string;
     finished?: boolean;
   },
+  ctx: VerbContext,
 ): Promise<WriteResult> {
   const workId = String(args.workId ?? "").trim();
   if (!workId) throw new Error("recordListen needs a workId — the Open Opus id of the work heard.");
@@ -406,7 +418,7 @@ export async function recordListen(
     source: args.source ?? "chat",
     finished: args.finished === true,
   };
-  const entry = await (ctx as unknown as StoreGateway).repository.createEntry({ type: "MusicalListen", data });
+  const entry = await (ctx.gateway as StoreGateway).repository.createEntry({ type: "MusicalListen", data });
   return {
     id: entry.id,
     recorded: `heard ${[args.composer, args.title].filter(Boolean).join(" — ") || workId}`,
@@ -421,7 +433,6 @@ export async function recordListen(
  * created is a row the recommendation anti-join cannot see.
  */
 export async function rateWork(
-  ctx: GenericGatewayContext,
   args: {
     workId: string;
     rating: number;
@@ -433,13 +444,14 @@ export async function rateWork(
     notes?: string;
     heardOn?: string;
   },
+  ctx: VerbContext,
 ): Promise<WriteResult> {
   const workId = String(args.workId ?? "").trim();
   if (!workId) throw new Error("rateWork needs a workId — the Open Opus id of the work.");
   const rating = wholeInRange(args.rating, 1, 10);
   if (rating === null) throw new Error(`A rating is a whole number from 1 to 10; got ${JSON.stringify(args.rating)}.`);
   const me = await currentPerson(ctx);
-  const store = (ctx as unknown as StoreGateway).repository;
+  const store = (ctx.gateway as StoreGateway).repository;
   const title = args.title ?? "";
   const composer = args.composer ?? "";
   await store.createEntry({
@@ -484,8 +496,8 @@ const STANCES = ["loves", "likes", "curious", "avoids", "hates"] as const;
  * silently drop out of every one of them.
  */
 export async function recordTaste(
-  ctx: GenericGatewayContext,
   args: { kind: string; value: string; stance: string; because?: string },
+  ctx: VerbContext,
 ): Promise<WriteResult> {
   const kind = String(args.kind ?? "").trim().toLowerCase();
   const value = String(args.value ?? "").trim();
@@ -495,7 +507,7 @@ export async function recordTaste(
     throw new Error(`stance must be one of ${STANCES.join(", ")}; got ${JSON.stringify(args.stance)}.`);
   }
   const me = await currentPerson(ctx);
-  const entry = await (ctx as unknown as StoreGateway).repository.createEntry({
+  const entry = await (ctx.gateway as StoreGateway).repository.createEntry({
     type: "MusicalTaste",
     data: {
       tasteKey: `${me.id ?? ""}::${kind}::${value.toLowerCase()}`,
@@ -519,8 +531,8 @@ export async function recordTaste(
  * quietly return every returning listener to the middle of the scale.
  */
 export async function recordListenerLevel(
-  ctx: GenericGatewayContext,
   args: { knowledge?: string; challenge?: number; challengeNote?: string },
+  ctx: VerbContext,
 ): Promise<WriteResult> {
   const me = await currentPerson(ctx);
   const existing = (
@@ -532,7 +544,7 @@ export async function recordListenerLevel(
   )[0] ?? {};
   const knowledge = (args.knowledge ?? "").trim() || existing.knowledge || "casual";
   const challenge = wholeInRange(args.challenge, 1, 10) ?? wholeInRange(existing.challenge, 1, 10) ?? 4;
-  const entry = await (ctx as unknown as StoreGateway).repository.createEntry({
+  const entry = await (ctx.gateway as StoreGateway).repository.createEntry({
     type: "MusicalListener",
     data: {
       listenerKey: me.id ?? "",
@@ -588,38 +600,6 @@ interface Turn {
   text?: string;
 }
 
-/**
- * Strip every markdown link whose URL was not handed to the model, leaving its text behind.
- *
- * This is a GUARANTEE rather than an instruction, and it exists because the instruction did not hold.
- * Asked for something to hear next, with no URL anywhere in its prompt and an explicit rule not to
- * invent one, the model returned three confident `youtube.com/watch?v=…` links it had made up — and
- * opened by narrating a search it had not run. A fabricated watch link is the worst output this realm
- * can produce: it looks exactly like a real one, it is the thing the listener clicks first, and the
- * realm's whole claim is that what it tells you is grounded.
- *
- * So the prose is filtered after the fact against the set of URLs that actually came from a search.
- * The link text survives as plain text — "the Arditti Quartet" is still useful to read and still a
- * true thing to say — and the surface attaches a real link of its own.
- */
-export const stripUngroundedLinks = (
-  markdown: string,
-  allowed: Iterable<string>,
-): { text: string; stripped: string[] } => {
-  const ok = new Set(Array.from(allowed).filter(Boolean));
-  const stripped: string[] = [];
-  const text = String(markdown || "").replace(
-    /\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
-    (whole, label: string, url: string) => {
-      if (ok.has(url)) return whole;
-      stripped.push(url);
-      /* Keep the words, drop the false promise. A bare label reads as prose, which it is. */
-      return label || "";
-    },
-  );
-  return { text, stripped };
-};
-
 const transcript = (history: Turn[] | undefined): string =>
   (history ?? [])
     .slice(-10)
@@ -641,7 +621,7 @@ export interface ListeningRecord {
  * before it starts. A host that runs handlers captured refuses these until the owner approves the
  * realm's graph reads, which installing it does not do.
  */
-const readRecord = async (ctx: GenericGatewayContext): Promise<ListeningRecord> => {
+const readRecord = async (ctx: VerbContext): Promise<ListeningRecord> => {
   const [listener, ratings, listens, stances] = await Promise.all([
     queryRows<{ knowledge?: string; challenge?: number; challengeNote?: string }>(
       ctx,
@@ -670,6 +650,25 @@ const readRecord = async (ctx: GenericGatewayContext): Promise<ListeningRecord> 
   return { listener: listener[0] ?? null, ratings, listens, stances };
 };
 
+export interface GuideRecord {
+  slug: string;
+  name: string;
+  tagline: string;
+  /** Carried as DATA so a surface does not have to hardcode which guide it opens on. */
+  isDefault: boolean;
+}
+
+/** The guides this realm ships, for a picker that does not have to know their names in advance. */
+export async function guides(
+  _args: Record<string, never>,
+  _ctx: VerbContext,
+): Promise<GuideRecord[]> {
+  return personaSlugs().map((slug) => {
+    const p = personaBySlug(slug) as PersonaBrief;
+    return { slug: p.slug, name: p.name, tagline: p.tagline, isDefault: p.slug === "maestro" };
+  });
+}
+
 /**
  * Ask a guide about music, grounded in what this listener has actually done.
  *
@@ -683,9 +682,11 @@ const readRecord = async (ctx: GenericGatewayContext): Promise<ListeningRecord> 
  * The persona arrives from the compiled brief, so the voice here and the voice in chat are the same
  * authored file. Its `objective` is withheld when the caller says the listener has asked to stop
  * being pushed — the same brake the host applies to the agent conversation, for the same reason.
+ *
+ * Keep this the LAST export in the file. The host finds exports by scanning the text, and the templates
+ * nested in the prompt below throw that scan off, so it misses any export written after them.
  */
 export async function askMaestro(
-  ctx: GenericGatewayContext,
   args: {
     question: string;
     guide?: string;
@@ -701,6 +702,7 @@ export async function askMaestro(
     conversation?: string;
     role?: string;
   },
+  ctx: VerbContext,
 ): Promise<GuideAnswer> {
   const slug = (args.guide ?? "maestro").trim().toLowerCase();
   const who: PersonaBrief | undefined = personaBySlug(slug);
@@ -724,7 +726,7 @@ export async function askMaestro(
   let prePianoNames: string[] = [];
   if (composerIds.length) {
     try {
-      const composers = await findComposersByIds(ctx, { ids: composerIds });
+      const composers = await findComposersByIds({ ids: composerIds }, ctx);
       prePianoNames = composers.filter((c) => c.prePiano).map((c) => c.name).filter(Boolean);
     } catch {
       /* The catalogue being down is not a reason to refuse the turn. The guide then simply has no
@@ -809,7 +811,7 @@ no idea they did not ask for, and nothing slipped in after an acknowledgement. S
 send it, check whether the reply contains a recommendation they did not ask for — if it does, cut it.
 ` : ""}`;
 
-  const answer = await (ctx as unknown as AiGateway).ai.complete({
+  const answer = await (ctx.gateway as AiGateway).ai.complete({
     prompt,
     skills: ["music"],
     ...(args.role ? { role: args.role } : {}),
@@ -843,23 +845,4 @@ send it, check whether the reply contains a recommendation they did not ask for 
     },
     conversation: args.conversation ?? null,
   };
-}
-
-export interface GuideRecord {
-  slug: string;
-  name: string;
-  tagline: string;
-  /** Carried as DATA so a surface does not have to hardcode which guide it opens on. */
-  isDefault: boolean;
-}
-
-/** The guides this realm ships, for a picker that does not have to know their names in advance. */
-export async function guides(
-  _ctx: GenericGatewayContext,
-  _args: Record<string, never>,
-): Promise<GuideRecord[]> {
-  return personaSlugs().map((slug) => {
-    const p = personaBySlug(slug) as PersonaBrief;
-    return { slug: p.slug, name: p.name, tagline: p.tagline, isDefault: p.slug === "maestro" };
-  });
 }

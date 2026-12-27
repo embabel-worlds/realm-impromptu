@@ -6,17 +6,22 @@
  * twice over, so every listen was refused before it was written, and Maestro's `conversation`
  * was published as a plain string while a turn with no conversation sends null.
  *
- * Each handler runs from the built dist/ against a gateway answering with null in every field the
- * catalogue or the graph may leave empty, and what it sends is held to its published schema.
+ * Each handler runs against a gateway answering with null in every field the catalogue or the graph
+ * may leave empty, and what it sends is held to its published schema.
+ *
+ * dist/manifest.json is written by hand, so its names are held to wasm/handlers.ts too: a function or
+ * a method can't be added, renamed or dropped in one alone.
  */
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
+import * as handlers from "../wasm/handlers";
+import { MusicalWork } from "../wasm/work";
 
-type Entry = { namespace: string; name: string; onType?: string; inputSchema: object; outputSchema: object };
+type Entry = { namespace: string; name: string; onType?: string; className?: string; inputSchema: object; outputSchema: object };
 const manifest = JSON.parse(readFileSync("dist/manifest.json", "utf8")) as { entries: Entry[] };
-const handlers = createRequire(import.meta.url)("../dist/api/impromptu.js");
+const { Work, ...functions } = handlers;
+const verbs = functions as unknown as Record<string, (args: unknown, ctx: { gateway: object }) => Promise<unknown>>;
 const ajv = new Ajv({ allErrors: true });
 
 const entry = (name: string): Entry => {
@@ -52,6 +57,29 @@ const gateway = {
   ai: { complete: async () => "Try the slow movement." },
 };
 
+describe("the published names", () => {
+  it("are every exported function, in the impromptu namespace", () => {
+    const listed = manifest.entries.filter((e) => e.namespace === "impromptu").map((e) => e.name);
+    expect(listed.sort()).toEqual(Object.keys(functions).sort());
+  });
+
+  it("are every method of MusicalWork, on the exported class the namespace `work` reaches", () => {
+    /* What a TypeScript `private` member leaves no trace of at run time. */
+    const hidden = ["constructor", "api", "query", "currentUser"];
+    const methods = Object.getOwnPropertyNames(MusicalWork.prototype).filter((m) => !hidden.includes(m));
+    const listed = manifest.entries.filter((e) => e.namespace !== "impromptu");
+    expect(listed.map((e) => e.name).sort()).toEqual([...methods, "neighbors"].sort());
+    for (const e of listed) expect([e.namespace, e.onType, e.className]).toEqual([Work.name.toLowerCase(), MusicalWork.name, MusicalWork.name]);
+    expect(Work.prototype).toBeInstanceOf(MusicalWork);
+  });
+
+  /* The host finds exports by scanning the text, and askMaestro's nested templates end what it can see. */
+  it("come from exports the host can find: none is written after askMaestro", () => {
+    const source = readFileSync("wasm/handlers.ts", "utf8");
+    expect([...source.matchAll(/^export (?:(?:async )?function|class|const) (\w+)/gm)].at(-1)?.[1]).toBe("askMaestro");
+  });
+});
+
 describe("the published schemas", () => {
   it("use only JSON Schema types", () => {
     const allowed = new Set(["null", "boolean", "object", "array", "number", "integer", "string"]);
@@ -85,7 +113,7 @@ describe("each handler's call and reply, against its own schema", () => {
   ])("%s", async (name, args) => {
     const e = entry(name);
     expect(admitted(e.inputSchema, args), "input").toEqual([]);
-    const reply = await handlers[name](gateway, args);
+    const reply = await verbs[name](args, { gateway });
     expect(admitted(e.outputSchema, reply), "output").toEqual([]);
   });
 });

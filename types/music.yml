@@ -65,8 +65,8 @@
   # inside a results[] array, and retrieval auto-bind only maps flat top-level fields.
   # The `music` skill resolves a work via `gateway.openopus.omnisearch` and creates the
   # MusicalWork explicitly (setting searchQuery). Methods held on an in-scope work
-  # (`work.recordings({})`, `work.rate({...})`) are authored in TypeScript under
-  # `src/api/` and COMPILED — see src/api/work.ts. This YAML carries only the schema.
+  # (`work.recordings({})`, `work.rate({...})`) are authored in TypeScript in
+  # wasm/work.ts, which the host builds when the realm is installed. This YAML carries only the schema.
   #
   # SIMILAR_TO: works like one the user rated, from the assistant's own music knowledge
   # (producers/impromptu.yml — a generative producer, not an API; Open Opus has no

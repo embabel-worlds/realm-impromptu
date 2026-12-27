@@ -1,7 +1,8 @@
 # Dependencies
 node_modules/
 
-# Build output
+# Build output. The host builds wasm/handlers.ts when the realm is installed.
+dist/handlers.wasm*
 *.tsbuildinfo
 
 # Logs

@@ -6,9 +6,8 @@
  * right underlying gateway op with the right args.
  */
 import { describe, it, expect, vi } from "vitest";
-import { entityForTest, mockGateway } from "@embabel/runtime-types";
-import type { GenericGatewayContext } from "@embabel/runtime-types";
-import { MusicalWork } from "../src/api/work";
+import { MusicalWork } from "../wasm/work";
+import { entityForTest } from "./realm-types";
 
 describe("MusicalWork.recordings", () => {
   it("brave-searches youtube.com/watch for the stored searchQuery and keeps only watch links", async () => {
@@ -23,7 +22,7 @@ describe("MusicalWork.recordings", () => {
     const work = entityForTest(
       MusicalWork,
       { workId: "16406", searchQuery: "Beethoven Symphony no. 5 in C minor" },
-      mockGateway<GenericGatewayContext>({ brave: { webSearch } }),
+      { brave: { webSearch } },
     );
 
     const r = await work.recordings();
@@ -42,7 +41,7 @@ describe("MusicalWork.recordings", () => {
     const work = entityForTest(
       MusicalWork,
       { workId: "16406", composer: "Beethoven", title: "Symphony no. 5" },
-      mockGateway<GenericGatewayContext>({ brave: { webSearch } }),
+      { brave: { webSearch } },
     );
 
     await work.recordings({ count: 3 });
@@ -68,7 +67,7 @@ describe("MusicalWork.scores", () => {
     const work = entityForTest(
       MusicalWork,
       { workId: "16406", searchQuery: "Beethoven Symphony no. 5 in C minor" },
-      mockGateway<GenericGatewayContext>({ brave: { webSearch } }),
+      { brave: { webSearch } },
     );
 
     const r = await work.scores();
@@ -89,7 +88,7 @@ describe("MusicalWork.details", () => {
     const work = entityForTest(
       MusicalWork,
       { workId: "16406", searchQuery: "Beethoven Symphony no. 5" },
-      mockGateway<GenericGatewayContext>({ openopus: { omnisearch } }),
+      { openopus: { omnisearch } },
     );
 
     const r = await work.details();
@@ -106,7 +105,7 @@ describe("MusicalWork.rate", () => {
     const work = entityForTest(
       MusicalWork,
       { workId: "16406", title: "Symphony no. 5 in C minor, op. 67", composer: "Beethoven" },
-      mockGateway<GenericGatewayContext>({ repository: { createEntry }, kg: { query } }),
+      { repository: { createEntry }, kg: { query } },
     );
 
     await work.rate({ rating: 9, notes: "the four notes" });
@@ -134,7 +133,7 @@ describe("MusicalWork.neighbors (inherited from Entity)", () => {
     const work = entityForTest(
       MusicalWork,
       { id: "work-16406", workId: "16406" },
-      mockGateway<GenericGatewayContext>({ kg: { neighbors } }),
+      { kg: { neighbors } },
     );
 
     const r = await work.neighbors({ hops: 2 });

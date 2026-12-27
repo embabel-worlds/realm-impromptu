@@ -9,7 +9,7 @@
 #      This is the aesthetic judgement Cypher can't express — concert-programming convention is world knowledge.
 #   3. DETERMINISTIC JS     — parses the reply safely and ENFORCES the running-time budget (trims over-long
 #      programmes, keeping the opener and finale). The arithmetic the model is unreliable at. Mirrors the
-#      unit-tested helpers in src/lens/program.ts (kept in sync by hand — cypherscript can't import).
+#      unit-tested helpers in lenses/program.ts (kept in sync by hand — cypherscript can't import).
 #
 # Needs at least one rated work (the taste summary is fan-in over your ratings) and, for listen links, the
 # research pack's brave search (HAS_RECORDING). Both degrade gracefully: no ratings → a prompt to rate some;
@@ -29,7 +29,7 @@ params:
 spec:
   kind: cypherscript
   script: |
-    // DETERMINISTIC parse + budget fit — mirrors the unit-tested src/lens/program.ts
+    // DETERMINISTIC parse + budget fit — mirrors the unit-tested lenses/program.ts
     // (cypherscript can't import; keep the two in sync by hand).
     function parseArrangement(text, poolSize) {
       const cleaned = String(text || "").replace(/```json/gi, "").replace(/```/g, "").trim();

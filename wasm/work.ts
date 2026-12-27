@@ -1,4 +1,4 @@
-import { Entity } from "@embabel/runtime-types";
+import { Entity } from "@embabel/realm-types";
 
 // ─── Data shapes ────────────────────────────────────────────────────────────
 // Plain records the methods read or write. They have no behaviour of their own,
@@ -101,14 +101,14 @@ interface ImpromptuGateway {
  */
 export class MusicalWork extends Entity {
   /** Open Opus work id — the identity key (e.g. "16406"). */
-  workId!: string;
-  title?: string;
-  subtitle?: string;
-  composer?: string;
-  composerId?: string;
-  genre?: string;
+  declare workId: string;
+  declare title?: string;
+  declare subtitle?: string;
+  declare composer?: string;
+  declare composerId?: string;
+  declare genre?: string;
   /** '<composer> <title>' — the string used to search YouTube / IMSLP for this work. */
-  searchQuery?: string;
+  declare searchQuery?: string;
 
   /** The injected gateway, typed to the ops this pack uses. */
   private get api(): ImpromptuGateway {

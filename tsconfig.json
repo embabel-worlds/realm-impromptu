@@ -10,13 +10,20 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    // The host strips types and compiles nothing, so an enum, a namespace or a parameter
+    // property is an error here too.
+    "erasableSyntaxOnly": true,
+    "paths": { "@embabel/realm-types": ["./tests/realm-types.ts"] },
     "types": [
       "vitest/globals",
       "node"
     ]
   },
   "include": [
-    "src/**/*.ts",
+    "wasm/**/*.ts",
+    "lenses/**/*.ts",
     "tests/**/*.ts"
   ]
 }
